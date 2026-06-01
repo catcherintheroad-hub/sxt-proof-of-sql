@@ -12,7 +12,16 @@ use crate::{
         proof_plans::test_utility::{filter, table_exec},
     },
 };
+#[cfg(feature = "arrow")]
+use alloc::sync::Arc;
 use alloc::vec;
+#[cfg(feature = "arrow")]
+use arrow::{
+    array::{ArrayRef, Int64Array},
+    datatypes::{DataType, Field},
+};
+#[cfg(feature = "arrow")]
+use serde_json::json;
 
 #[test]
 fn we_can_construct_nullable_bigint_with_canonical_nulls() {
@@ -152,4 +161,60 @@ fn nonnullable_schema_fields_remain_the_default() {
     let field = ColumnField::new("score".into(), ColumnType::BigInt);
 
     assert!(!field.is_nullable());
+}
+
+#[cfg(feature = "arrow")]
+#[test]
+fn we_can_convert_nullable_int64_array_to_nullable_owned_column() {
+    let array: ArrayRef = Arc::new(Int64Array::from(vec![
+        Some(10),
+        None,
+        Some(0),
+        Some(-3),
+        None,
+    ]));
+
+    let nullable = NullableOwnedColumn::<TestScalar>::try_from(array).unwrap();
+
+    assert_eq!(nullable.validity(), &[true, false, true, true, false]);
+    assert_eq!(
+        nullable.values(),
+        &OwnedColumn::BigInt(vec![10, 0, 0, -3, 0])
+    );
+    assert_eq!(
+        nullable.valid_values().unwrap(),
+        OwnedColumn::BigInt(vec![10, 0, -3])
+    );
+}
+
+#[cfg(feature = "arrow")]
+#[test]
+fn column_field_serde_preserves_legacy_default_and_nullable_true() {
+    let legacy = json!({
+        "name": {
+            "value": "score",
+            "quote_style": null
+        },
+        "data_type": "BigInt"
+    });
+    let legacy_field: ColumnField = serde_json::from_value(legacy).unwrap();
+
+    assert_eq!(legacy_field.name().value, "score");
+    assert_eq!(legacy_field.data_type(), ColumnType::BigInt);
+    assert!(!legacy_field.is_nullable());
+    assert!(serde_json::to_value(&legacy_field)
+        .unwrap()
+        .get("nullable")
+        .is_none());
+
+    let nullable_field = ColumnField::new_nullable("score".into(), ColumnType::BigInt);
+    let serialized = serde_json::to_value(&nullable_field).unwrap();
+    assert_eq!(serialized.get("nullable"), Some(&json!(true)));
+    assert!(serde_json::from_value::<ColumnField>(serialized)
+        .unwrap()
+        .is_nullable());
+
+    let arrow_field = Field::from(&nullable_field);
+    assert_eq!(arrow_field.data_type(), &DataType::Int64);
+    assert!(arrow_field.is_nullable());
 }

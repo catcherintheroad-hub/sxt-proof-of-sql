@@ -5,7 +5,15 @@ use super::{
 };
 use crate::base::{math::permutation::Permutation, scalar::Scalar};
 use alloc::vec::Vec;
+#[cfg(feature = "arrow")]
+use arrow::{
+    array::{Array, ArrayRef, Int64Array},
+    datatypes::DataType,
+};
 use snafu::Snafu;
+
+#[cfg(feature = "arrow")]
+use crate::base::arrow::owned_and_arrow_conversions::OwnedArrowConversionError;
 
 /// Errors for nullable column construction and operations.
 #[derive(Snafu, Debug, PartialEq, Eq)]
@@ -150,6 +158,47 @@ impl<S: Scalar> NullableOwnedColumn<S> {
         let mut values = self.values.element_wise_add(&rhs.values)?;
         canonicalize_nulls(&mut values, &validity)?;
         Ok(Self { values, validity })
+    }
+}
+
+#[cfg(feature = "arrow")]
+impl<S: Scalar> TryFrom<ArrayRef> for NullableOwnedColumn<S> {
+    type Error = OwnedArrowConversionError;
+
+    fn try_from(value: ArrayRef) -> Result<Self, Self::Error> {
+        Self::try_from(&value)
+    }
+}
+
+#[cfg(feature = "arrow")]
+impl<S: Scalar> TryFrom<&ArrayRef> for NullableOwnedColumn<S> {
+    type Error = OwnedArrowConversionError;
+
+    fn try_from(value: &ArrayRef) -> Result<Self, Self::Error> {
+        match value.data_type() {
+            DataType::Int64 => {
+                let array = value
+                    .as_any()
+                    .downcast_ref::<Int64Array>()
+                    .expect("DataType::Int64 must downcast to Int64Array");
+                let validity = (0..array.len())
+                    .map(|index| !array.is_null(index))
+                    .collect::<Vec<_>>();
+                let mut values = array.values().to_vec();
+                for (value, is_valid) in values.iter_mut().zip(&validity) {
+                    if !*is_valid {
+                        *value = 0;
+                    }
+                }
+                Ok(Self {
+                    values: OwnedColumn::BigInt(values),
+                    validity,
+                })
+            }
+            data_type => Err(OwnedArrowConversionError::UnsupportedType {
+                datatype: data_type.clone(),
+            }),
+        }
     }
 }
 
