@@ -17,7 +17,7 @@ use alloc::sync::Arc;
 use alloc::vec;
 #[cfg(feature = "arrow")]
 use arrow::{
-    array::{ArrayRef, Int64Array},
+    array::{Array, ArrayRef, Int64Array},
     datatypes::{DataType, Field},
 };
 #[cfg(feature = "arrow")]
@@ -175,6 +175,33 @@ fn we_can_convert_nullable_int64_array_to_nullable_owned_column() {
     ]));
 
     let nullable = NullableOwnedColumn::<TestScalar>::try_from(array).unwrap();
+
+    assert_eq!(nullable.validity(), &[true, false, true, true, false]);
+    assert_eq!(
+        nullable.values(),
+        &OwnedColumn::BigInt(vec![10, 0, 0, -3, 0])
+    );
+    assert_eq!(
+        nullable.valid_values().unwrap(),
+        OwnedColumn::BigInt(vec![10, 0, -3])
+    );
+}
+
+#[cfg(feature = "arrow")]
+#[test]
+fn we_can_convert_sliced_nullable_int64_array_to_nullable_owned_column() {
+    let array: ArrayRef = Arc::new(Int64Array::from(vec![
+        Some(111),
+        Some(10),
+        None,
+        Some(0),
+        Some(-3),
+        None,
+        Some(222),
+    ]));
+    let sliced = array.slice(1, 5);
+
+    let nullable = NullableOwnedColumn::<TestScalar>::try_from(sliced).unwrap();
 
     assert_eq!(nullable.validity(), &[true, false, true, true, false]);
     assert_eq!(

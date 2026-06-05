@@ -184,7 +184,9 @@ impl<S: Scalar> TryFrom<&ArrayRef> for NullableOwnedColumn<S> {
                 let validity = (0..array.len())
                     .map(|index| !array.is_null(index))
                     .collect::<Vec<_>>();
-                let mut values = array.values().to_vec();
+                let mut values = (0..array.len())
+                    .map(|index| array.value(index))
+                    .collect::<Vec<_>>();
                 for (value, is_valid) in values.iter_mut().zip(&validity) {
                     if !*is_valid {
                         *value = 0;
