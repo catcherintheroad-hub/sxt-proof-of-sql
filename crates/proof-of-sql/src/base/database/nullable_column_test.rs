@@ -144,6 +144,69 @@ fn we_can_prove_a_query_over_nullable_bigint_with_validity_filter() {
     );
 }
 
+#[cfg(feature = "arrow")]
+#[test]
+fn we_can_prove_a_query_over_arrow_ingested_nullable_bigint_with_validity_filter() {
+    let score_array: ArrayRef = Arc::new(Int64Array::from(vec![
+        Some(10),
+        None,
+        Some(16),
+        None,
+        Some(22),
+    ]));
+    let nullable_score = NullableOwnedColumn::<TestScalar>::try_from(score_array).unwrap();
+    let score_plus_bonus = nullable_score
+        .try_element_wise_add_nonnullable(&OwnedColumn::BigInt(vec![1, 2, 3, 4, 5]))
+        .unwrap();
+    assert_eq!(
+        score_plus_bonus.valid_values().unwrap(),
+        OwnedColumn::BigInt(vec![11, 19, 27])
+    );
+
+    let table = owned_table([
+        ("score".into(), nullable_score.values().clone()),
+        ("score_valid".into(), nullable_score.validity_column()),
+        ("bonus".into(), OwnedColumn::BigInt(vec![1, 2, 3, 4, 5])),
+    ]);
+    let table_ref = TableRef::new("sxt", "arrow_nullable_scores");
+    let accessor = OwnedTableTestAccessor::<NaiveEvaluationProof>::new_from_table(
+        table_ref.clone(),
+        table,
+        0,
+        (),
+    );
+    let plan = filter(
+        vec![aliased_plan(
+            add(
+                column(&table_ref, "score", &accessor),
+                column(&table_ref, "bonus", &accessor),
+            ),
+            "score_plus_bonus",
+        )],
+        table_exec(
+            table_ref.clone(),
+            vec![
+                ColumnField::new_nullable("score".into(), ColumnType::BigInt),
+                ColumnField::new("score_valid".into(), ColumnType::Boolean),
+                ColumnField::new("bonus".into(), ColumnType::BigInt),
+            ],
+        ),
+        column(&table_ref, "score_valid", &accessor),
+    );
+
+    let verifiable_result =
+        VerifiableQueryResult::<NaiveEvaluationProof>::new(&plan, &accessor, &(), &[]).unwrap();
+    let result = verifiable_result
+        .verify(&plan, &accessor, &(), &[])
+        .unwrap()
+        .table;
+
+    assert_eq!(
+        result,
+        owned_table([decimal75("score_plus_bonus", 20, 0, [11_i64, 19, 27])])
+    );
+}
+
 #[test]
 fn nullable_schema_fields_preserve_nullability() {
     let field = ColumnField::new_nullable("score".into(), ColumnType::BigInt);
